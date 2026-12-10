@@ -39,6 +39,8 @@ Four things worth knowing before writing a line of integration code. All observe
 
 ## Method
 
+The full reasoning — which layer catches each failure, what the chain would say if it got that far, and what it costs the integrator, the business and the user — is in [`docs/why-it-fails.md`](docs/why-it-fails.md).
+
 Three things, in this order, because each one can lie:
 
 1. **Ask the API and read what it says.** Not the docs — the response. Record status, error `name`, and `data.details` verbatim. Some error paths return plain text instead of JSON (the version-header rejection does), so parse defensively and keep the raw body.
