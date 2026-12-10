@@ -1,0 +1,27 @@
+{
+  "name": "0x-swap-api-teardown",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Every way a 0x Swap API integration fails: exact error, simulated revert, and what a partner should do about it.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "probe": "tsx src/cli.ts probe",
+    "matrix": "tsx src/cli.ts matrix",
+    "report": "tsx src/cli.ts report",
+    "all": "npm run matrix && npm run report"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0",
+    "@types/node": "^22.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
