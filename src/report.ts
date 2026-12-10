@@ -37,7 +37,11 @@ export async function report() {
       `\`\`\`\n\n**Raw API body**\n\n\`\`\`\n${r.apiRaw}\n\`\`\`\n\n`,
       `**Simulation**\n\n${JSON.stringify(r.simulation, null, 2)}\n\n`,
       `**Advice** ${r.advice}\n\n**Verdict** ${r.verdict}\n\n`,
-      `**Notes** ${r.notes.join("; ") || "None"}\n\n`,
+      ...(r.notes.length
+        ? [
+            `**Why it happened**\n\n${r.notes.map((note) => `- ${note}`).join("\n")}\n\n`,
+          ]
+        : []),
     ].join("");
   }
   await writeFile("docs/failure-modes.md", redact(doc));

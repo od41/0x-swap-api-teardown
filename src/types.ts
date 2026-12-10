@@ -61,7 +61,7 @@ export type ProbeCase = {
   };
 };
 export type RevertResult = {
-  kind: "Error" | "Panic" | "SettlerError" | "Unknown";
+  kind: "Error" | "Panic" | "SettlerError" | "Permit2Error" | "Unknown";
   name: string;
   args: unknown[];
 };
@@ -84,6 +84,7 @@ export type CaseResult = {
     message: string | null;
     liquidityAvailable: boolean | null;
     issues: Record<string, unknown> | null;
+    details: { field: string | null; reason: string | null }[] | null;
     minBuyAmount: string | null;
     buyAmount: string | null;
     blockNumber: number | string | null;
@@ -92,7 +93,15 @@ export type CaseResult = {
   simulation: SimulationResult | null;
   decoded: {
     selector: string;
-    entrypoint: string | null;
+    entrypoint:
+      | "execute"
+      | "executeWithPermit"
+      | "executeMetaTxn"
+      | "allowanceHolderExec"
+      | "weth9Deposit"
+      | "weth9Withdraw"
+      | null;
+    note?: string;
     slippage?: unknown;
     zid?: unknown;
     actionCount?: number;

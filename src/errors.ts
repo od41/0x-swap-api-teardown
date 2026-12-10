@@ -1,6 +1,7 @@
 import { decodeAbiParameters, toFunctionSelector, type Hex } from "viem";
 import type { RevertResult } from "./types.js";
-const signatures = [
+// From 0xProject/0x-settler src/core/SettlerErrors.sol
+const SETTLER_ERROR_SIGNATURES = [
   "InvalidOffset()",
   "Shortfall(uint256)",
   "ConfusedDeputy()",
@@ -39,6 +40,13 @@ const signatures = [
   "InvalidFeeToken()",
   "InvalidTokenAmountsLength()",
 ];
+// From Uniswap/permit2 src/libraries/SignatureVerification.sol
+const PERMIT2_ERROR_SIGNATURES = [
+  "InvalidSignatureLength()",
+  "InvalidSignature()",
+  "InvalidSigner()",
+  "InvalidContractSignature()",
+];
 const typesFor = (sig: string) =>
   sig
     .slice(sig.indexOf("(") + 1, -1)
@@ -46,9 +54,12 @@ const typesFor = (sig: string) =>
     .filter(Boolean);
 // Build the Settler error table once so selectors map to names and ABI argument types.
 const selectors = new Map(
-  signatures.map((sig) => [
+  [
+    ...SETTLER_ERROR_SIGNATURES.map((sig) => [sig, "SettlerError"] as const),
+    ...PERMIT2_ERROR_SIGNATURES.map((sig) => [sig, "Permit2Error"] as const),
+  ].map(([sig, kind]) => [
     toFunctionSelector(sig).toLowerCase(),
-    { name: sig.slice(0, sig.indexOf("(")), types: typesFor(sig) },
+    { name: sig.slice(0, sig.indexOf("(")), types: typesFor(sig), kind },
   ]),
 );
 export const ERROR_ADVICE: Record<string, string> = {
@@ -85,6 +96,13 @@ export const ERROR_ADVICE: Record<string, string> = {
   "SignatureExpired(uint256)":
     "Create and submit a fresh signature before the deadline.",
   "PermitExpired()": "Create a permit with a future deadline.",
+  "InvalidSignatureLength()":
+    "Quote calldata is not submittable as returned: append the taker's Permit2 signature before sending.",
+  "InvalidSignature()":
+    "The appended permit signature does not recover to the taker; re-sign the permit2 payload.",
+  "InvalidSigner()": "The permit was signed by an address other than the taker.",
+  "InvalidContractSignature()":
+    "Smart-contract takers must return the EIP-1271 magic value from isValidSignature.",
   InvalidNonce: "Use the current Permit2 nonce and do not replay signatures.",
   AllowanceExpired: "Refresh the allowance before submitting.",
   "Panic(0x11)": "Fix the arithmetic condition causing overflow or underflow.",
@@ -98,7 +116,9 @@ export const ISSUE_ADVICE: Record<string, string> = {
   invalidSourcesPassed:
     "Remove unsupported sources from the sources parameter and request a fresh quote.",
 };
-for (const sig of signatures)
+export const LIQUIDITY_UNAVAILABLE_ADVICE =
+  "No route exists for this pair on this chain: treat liquidityAvailable=false as 'cannot trade', not as a successful quote.";
+for (const sig of [...SETTLER_ERROR_SIGNATURES, ...PERMIT2_ERROR_SIGNATURES])
   ERROR_ADVICE[sig] ??=
     `Inspect ${sig} arguments and correct the submitted transaction before retrying.`;
 export function decodeRevert(data: Hex): RevertResult {
@@ -129,7 +149,7 @@ export function decodeRevert(data: Hex): RevertResult {
     const item = selectors.get(selector);
     if (!item) return { kind: "Unknown", name: selector, args: [] };
     return {
-      kind: "SettlerError",
+      kind: item.kind,
       name: item.name,
       args: item.types.length
         ? [
@@ -146,17 +166,51 @@ export function decodeRevert(data: Hex): RevertResult {
 }
 export function adviceFor(name: string): string {
   if (ERROR_ADVICE[name]) return ERROR_ADVICE[name];
-  const signature = signatures.find((sig) => sig.startsWith(`${name}(`));
+  const signature = [...SETTLER_ERROR_SIGNATURES, ...PERMIT2_ERROR_SIGNATURES].find(
+    (sig) => sig.startsWith(`${name}(`),
+  );
   return ((signature && ERROR_ADVICE[signature]) ??
     ERROR_ADVICE[name.includes("Panic") ? `Panic(${name})` : "UNCATEGORIZED"])!;
+}
+const isPresentIssue = (value: unknown) => {
+  if (value == null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object")
+    return Object.values(value).some((property) => property != null);
+  return true;
+};
+export function hasPresentIssues(issues: Record<string, unknown>): boolean {
+  return Object.entries(issues).some(
+    ([key, value]) => Boolean(ISSUE_ADVICE[key]) && isPresentIssue(value),
+  );
 }
 export function adviceForIssues(issues: Record<string, unknown>): string {
   const advice = [
     ...new Set(
       Object.keys(issues)
+        .filter((key) => isPresentIssue(issues[key]))
         .map((key) => ISSUE_ADVICE[key])
         .filter((item): item is string => Boolean(item)),
     ),
   ];
-  return advice.length ? advice.join("; ") : ERROR_ADVICE.UNCATEGORIZED!;
+  if (!advice.length) return ERROR_ADVICE.UNCATEGORIZED!;
+  // Each sentence ends with a period, so join on the sentence boundary rather
+  // than producing ".; " in the generated table.
+  return advice.map((item) => item.replace(/\.\s*$/, "")).join("; ") + ".";
+}
+export function adviceForStatus(status: number, message: string | null): string {
+  if (status === 401)
+    return "Send the 0x-api-key header; keys are created in the 0x dashboard.";
+  if (status === 400)
+    return /version/i.test(message ?? "")
+      ? "Send 0x-version: v2 with every request."
+      : ERROR_ADVICE.INPUT_INVALID!;
+  if (status === 403)
+    return "The key or taker is not authorized for this trade; check dashboard access.";
+  if (status === 422) return "This token pair is not authorized for your tier.";
+  if (status === 429)
+    return "Back off and retry: the free tier rate-limits quotes.";
+  if (status >= 500 && status < 600)
+    return "Retry with backoff; a 5xx is 0x-side, not your request.";
+  return ERROR_ADVICE.UNCATEGORIZED!;
 }

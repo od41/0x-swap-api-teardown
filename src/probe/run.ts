@@ -1,7 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { createPublicClient, http, type Address } from "viem";
 import { fetchQuote, redactParams } from "../client.js";
-import { adviceFor, adviceForIssues } from "../errors.js";
+import {
+  adviceFor,
+  adviceForIssues,
+  adviceForStatus,
+  hasPresentIssues,
+  LIQUIDITY_UNAVAILABLE_ADVICE,
+} from "../errors.js";
 import {
   decodePermit2,
   decodeSwapCalldata,
@@ -54,26 +60,54 @@ export async function runOne(
     });
     result.apiRaw = response.rawBody.slice(0, 4000);
     const body = response.body as any;
+    // Some 0x error paths return plain text rather than the {name,message,data}
+    // shape — the version-header rejection is one of them.
+    const plainText =
+      typeof response.body === "string" ? response.body.trim() : null;
+    // INPUT_INVALID carries per-field reasons in data.details; they name the
+    // exact parameter that failed, which is the useful half of the response.
+    const details = Array.isArray(body?.data?.details)
+      ? body.data.details.map((d: any) => ({
+          field: typeof d?.field === "string" ? d.field : null,
+          reason: typeof d?.reason === "string" ? d.reason : null,
+        }))
+      : null;
     result.api = {
       status: response.status,
       errorName: typeof body?.name === "string" ? body.name : null,
-      message: typeof body?.message === "string" ? body.message : null,
+      message:
+        typeof body?.message === "string"
+          ? body.message
+          : plainText
+            ? plainText.slice(0, 200)
+            : null,
       liquidityAvailable:
         typeof body?.liquidityAvailable === "boolean"
           ? body.liquidityAvailable
           : null,
       issues:
         body?.issues && typeof body.issues === "object" ? body.issues : null,
+      details,
       minBuyAmount:
         body?.minBuyAmount == null ? null : String(body.minBuyAmount),
       buyAmount: body?.buyAmount == null ? null : String(body.buyAmount),
       blockNumber: body?.blockNumber == null ? null : body.blockNumber,
     };
-    result.advice = result.api.issues
-      ? adviceForIssues(result.api.issues)
-      : adviceFor(result.api.errorName ?? "UNCATEGORIZED")!;
+    if (response.ok && body?.liquidityAvailable === false)
+      result.notes.push(
+        "The API answers 200 with liquidityAvailable=false rather than an error name; treat that as 'no route' in the integration, not as success.",
+      );
+    result.advice =
+      result.api.issues && hasPresentIssues(result.api.issues)
+        ? adviceForIssues(result.api.issues)
+        : result.api.errorName
+          ? adviceFor(result.api.errorName)
+          : result.api.liquidityAvailable === false
+            ? LIQUIDITY_UNAVAILABLE_ADVICE
+            : adviceForStatus(result.api.status, result.api.message);
     if (response.ok && body?.transaction) {
       result.decoded = decodeSwapCalldata(body.transaction.data);
+      if (result.decoded.note) result.notes.push(result.decoded.note);
       result.permit = decodePermit2(body.permit2);
       try {
         result.slippage = quoteSlippageGap(body);
@@ -95,6 +129,10 @@ export async function runOne(
         targetCode: "unknown",
       };
     const rev = result.simulation?.revert?.name;
+    if (rev === "InvalidSignatureLength()")
+      result.notes.push(
+        "Expected on an unsigned quote: the permit signature is missing, so the call reverts before balances are checked. The allowance/balance facts in `issues` are the useful signal here.",
+      );
     const apiDescription =
       result.api.errorName ??
       (result.api.issues ? "issues present" : "a quote");
@@ -165,8 +203,8 @@ export function table(results: CaseResult[]) {
               ? "no revert"
               : "not reached"
             : "n/a (not simulated)");
-        const gap = r.slippage ? ` (gap ${r.slippage.gapPpm} ppm)` : "";
-        return `| ${esc(r.title)} | ${esc(apiStatus(r))} | ${esc(chain + gap)} | ${esc(r.advice)} |`;
+        const gap = r.slippage !== null ? ` (gap ${r.slippage.gapPpm} ppm)` : "";
+        return `| ${esc(r.title)} | ${esc(apiStatus(r) + gap)} | ${esc(chain)} | ${esc(r.advice)} |`;
       }),
     ].join("\n") + "\n"
   );

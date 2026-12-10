@@ -6,7 +6,14 @@ import {
   type Hex,
 } from "viem";
 import { decodeSwapCalldata, quoteSlippageGap } from "../src/decode.js";
-import { decodeRevert, ERROR_ADVICE, adviceFor } from "../src/errors.js";
+import {
+  adviceFor,
+  adviceForIssues,
+  adviceForStatus,
+  decodeRevert,
+  ERROR_ADVICE,
+  LIQUIDITY_UNAVAILABLE_ADVICE,
+} from "../src/errors.js";
 const address = "0x0000000000000000000000000000000000000001" as const;
 const abi = (name: string, inputs: any[]) =>
   [
@@ -80,6 +87,17 @@ describe("calldata decoder", () => {
 });
 it("handles unknown selector", () =>
   expect(decodeSwapCalldata("0x12345678" as Hex).entrypoint).toBeNull());
+it("decodes WETH9 deposit calldata", () => {
+  const data = encodeFunctionData({
+    abi: abi("deposit", []),
+    functionName: "deposit",
+    args: [],
+  });
+  expect(decodeSwapCalldata(data)).toMatchObject({
+    entrypoint: "weth9Deposit",
+    note: "Native-to-WETH swap: this is a WETH9 deposit call, not Settler calldata.",
+  });
+});
 it("decodes errors", () => {
   const error = encodeAbiParameters([{ type: "string" }], ["bad"]);
   expect(decodeRevert(`0x08c379a0${error.slice(2)}` as Hex).name).toBe("Error");
@@ -95,6 +113,8 @@ it("decodes errors", () => {
   expect(decodeRevert(`${sel}${too.slice(2)}` as Hex).name).toBe(
     "TooMuchSlippage",
   );
+  for (const name of ["InvalidSignatureLength()", "InvalidSigner()"])
+    expect(decodeRevert(toFunctionSelector(name)).kind).toBe("Permit2Error");
 });
 it("calculates gaps including exact out", () => {
   expect(
@@ -111,4 +131,29 @@ it("calculates gaps including exact out", () => {
 it("has advice for every listed error", () => {
   for (const name of Object.keys(ERROR_ADVICE))
     expect(adviceFor(name)!.length).toBeGreaterThan(0);
+});
+it("only advises for present issues", () => {
+  const advice = adviceForIssues({
+    allowance: {
+      actual: "0",
+      spender: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+    },
+    balance: null,
+    invalidSourcesPassed: [],
+  });
+  expect(advice).toBe(
+    "Approve the reported spender for at least the quoted sell amount before submitting.",
+  );
+  expect(advice).not.toContain("sources");
+});
+it("advises on unnamed status responses", () => {
+  expect(adviceForStatus(401, "No API key found in request.")).toContain(
+    "0x-api-key",
+  );
+  expect(
+    adviceForStatus(400, "Unrecognized version header. Try adding ..."),
+  ).toContain("0x-version");
+});
+it("explains unavailable liquidity", () => {
+  expect(LIQUIDITY_UNAVAILABLE_ADVICE).toContain("liquidityAvailable");
 });

@@ -60,6 +60,18 @@ function abiInputs(entrypoint: (typeof candidates)[number][0]) {
 
 export function decodeSwapCalldata(hex: Hex) {
   const selector = hex.slice(0, 10).toLowerCase();
+  if (selector === toFunctionSelector("deposit()").toLowerCase())
+    return {
+      selector,
+      entrypoint: "weth9Deposit" as const,
+      note: "Native-to-WETH swap: this is a WETH9 deposit call, not Settler calldata.",
+    };
+  if (selector === toFunctionSelector("withdraw(uint256)").toLowerCase())
+    return {
+      selector,
+      entrypoint: "weth9Withdraw" as const,
+      note: "WETH-to-native swap: this is a WETH9 withdrawal call, not Settler calldata.",
+    };
   const found = candidates.find(
     ([, sig]) => toFunctionSelector(sig).toLowerCase() === selector,
   );

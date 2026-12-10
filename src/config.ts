@@ -20,7 +20,7 @@ export function loadConfig(): Config {
     apiKey,
     chainId,
     taker: (process.env.TAKER_ADDRESS ??
-      "0x000000000000000000000000000000000000dEaD") as Address,
+      "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef") as Address,
     rpcUrl,
     outDir: process.env.OUT_DIR ?? "results",
   };

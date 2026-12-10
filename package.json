@@ -7,8 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "probe": "tsx src/cli.ts probe",
-    "matrix": "tsx src/cli.ts matrix",
+    "probe": "tsx --env-file-if-exists=.env src/cli.ts probe",
+    "matrix": "tsx --env-file-if-exists=.env src/cli.ts matrix",
     "report": "tsx src/cli.ts report",
     "all": "npm run matrix && npm run report"
   },
